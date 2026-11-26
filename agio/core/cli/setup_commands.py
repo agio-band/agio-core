@@ -1,7 +1,6 @@
 import os
 
 import click
-
 from agio.core.cli.custom_classes import CustomGroup
 from agio.core.plugins import plugin_hub
 from agio.core.workspaces.workspace import AWorkspaceManager, DefaultWorkspaceError
@@ -77,7 +76,7 @@ def ping():
 
 def load_plugins():
     """
-    Collect command plugins and register in cli
+    Collect commands from plugins and register in cli
     """
     all_command_plugins = list(plugin_hub.APluginHub.instance().get_plugins_by_type('command'))
     for plugin in all_command_plugins:
