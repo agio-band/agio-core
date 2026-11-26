@@ -6,6 +6,7 @@ from pathlib import Path
 from agio.apps.exceptions import ApplicationError
 from agio.core.plugins.base_plugin import APlugin
 from agio.tools.launching import LaunchContext
+from agio.tools.local_dirs import IS_WINDOWS
 from agio.tools.text_helpers import unslugify
 
 
@@ -78,7 +79,12 @@ class ApplicationPlugin(APlugin):
     def get_executable_name(self, **kwargs) -> str:
         if not self.app_executable_file:
             raise ApplicationError('Executable file not provided')
-        return self.app_executable_file
+        return self._add_executable_extension(self.app_executable_file)
+
+    def _add_executable_extension(self, path: str) -> str:
+        if IS_WINDOWS:
+            return str(Path(path).with_suffix('.exe'))
+        return Path(path).with_suffix('').as_posix()
 
     def get_executable_name_context(self, **kwargs) -> dict:
         return {}
