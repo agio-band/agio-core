@@ -31,7 +31,7 @@ class LaunchContext:
     def __init__(self, executable: str|Path, args: list[str] = None, env: dict = None,
                  workdir: str = None, inherit_system_envs: bool = True):
         self._executable = None
-        self._args = None
+        self._args = []
         self._workdir = None
         self._inherit_system_envs = inherit_system_envs
         system_envs = os.environ.copy() if self._inherit_system_envs else {}
@@ -231,7 +231,7 @@ def exec_agio_command(
         else:
             raise TypeError("Workspace must be either a string or AWorkspaceManager.")
     args = ['-m', 'agio'] + args
-    logger.debug('AGIO CMD: PYTHON-BIN %s', ' '.join(args))
+    logger.debug('AGIO CMD: <PYTHON-BIN> %s', ' '.join(args))
     return start_in_workspace(
         ws_manager=ws_manager,
         args=args,

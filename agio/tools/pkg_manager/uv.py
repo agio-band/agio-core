@@ -117,7 +117,7 @@ class UVPackageManager(PackageManagerBase):
             logger.info('Use python interpreter path passed as version: %s', python_version)
         else:
             python_version = self._get_closest_version(python_version)
-        logger.info('Create venv with python: %s', python_version)
+        logger.info('Create venv with Python: %s', python_version)
         self.path.mkdir(parents=True, exist_ok=True)
         if not self.path.joinpath('pyproject.toml').exists():
             self.run(['init', '--bare', '--python', python_version], workdir=self.path.as_posix())

@@ -87,7 +87,7 @@ class AApplicationLauncher:
         if not executable:
             raise ApplicationError(f'{self.name} must define a executable')
         if not Path(executable).is_file():
-            raise ApplicationError(f'Executable "{executable}" fro app "{self.name}" is not a file or not exists')
+            raise ApplicationError(f'Executable "{executable}" for app "{self.name}" is not a file or not exists')
         ctx = launching.LaunchContext(
             executable,
             args=self.get_default_launch_args(),
@@ -112,7 +112,7 @@ class AApplicationLauncher:
 
     def get_executable(self, **kwargs) -> str:
         install_dir = self.get_install_dir(**kwargs)
-        forced_path = self._app_plugin.get_executable_path(install_dir=install_dir, version=self.version)
+        forced_path = self._app_plugin.get_executable_path(install_dir=install_dir, version=self.version, **kwargs)
         if forced_path:
             return forced_path
         # join path and name
@@ -123,6 +123,10 @@ class AApplicationLauncher:
             exec_name
             ).as_posix()
         return path.format(**context)
+
+    def get_venv_py_executable(self, **kwargs):
+        kwargs['_for_venv'] = True  # if dcc have different py interpreter for external commands
+        return self.get_executable(**kwargs)
 
     def get_default_workdir(self, **kwargs) -> str:
         """
