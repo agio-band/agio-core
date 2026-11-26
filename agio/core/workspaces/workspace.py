@@ -334,7 +334,6 @@ class AWorkspaceManager:
             if self.is_installed():
                 self.remove()
             py_version_required = self.get_py_version()
-            logger.info(f'Create venv with Python {py_version_required}')
             self.venv_manager.create_venv(py_version_required)
         # install packages
         if package_list:
@@ -484,7 +483,7 @@ class AWorkspaceManager:
     @property
     def custom_py_executable(self) -> str:
         if self.app:
-            return self.app.get_executable()
+            return self.app.get_venv_py_executable()
         return str(self._kwargs.get('py_executable', ''))
 
     def get_pyexecutable(self) -> str:
