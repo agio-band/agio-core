@@ -1,6 +1,7 @@
 import inspect
 import json
 import logging
+import traceback
 
 import click
 
@@ -64,6 +65,29 @@ class AbstractCommandPlugin:
             except OSError as e:
                 logger.error(f'Failed to write to pipe: {e}')
 
+    def write_error_to_pipe(self, error: Exception):
+        """
+        Send the error details to the custom pipe as json.
+        The pipe must carry only json in any case: the command result on
+        success, the error details on failure. The traceback itself is
+        printed to the console as usual
+        """
+        if not (self.allow_write_output_to_custom_pipe and pipe_is_allowed()):
+            return
+        payload = {
+            'error': {
+                'type': type(error).__name__,
+                'message': str(error),
+                'traceback': traceback.format_exc(),
+            }
+        }
+        try:
+            write_to_pipe(json.dumps(payload).encode('utf-8'))
+            # mark the exception: the cli entry point must not send it twice
+            error.__agio_pipe_reported__ = True
+        except OSError as e:
+            logger.error(f'Failed to write error to pipe: {e}')
+
     def _init_click(self, parent_group=None):
         if not self.command_name:
             raise ValueError(f"{self.__class__.__name__}: Command name must be defined. Class {self.__class__.__name__}")
@@ -77,7 +101,11 @@ class AbstractCommandPlugin:
                     return
                 if self.context.obj and self.context.obj.get('cmd_args'):
                     return
-            result = self.execute(**kwargs) # TODO catch Ctrl+C to forced exit
+            try:
+                result = self.execute(**kwargs) # TODO catch Ctrl+C to forced exit
+            except Exception as error:
+                self.write_error_to_pipe(error)
+                raise
             self.on_executed(result, kwargs)
             return result
 
