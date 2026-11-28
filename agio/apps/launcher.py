@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import shlex
 
 import click
 
@@ -12,7 +11,7 @@ from agio.core.plugins import base_app_launcher_plugin as bp
 from agio.core.settings import get_local_settings
 from agio.package_settings.local_settings import ApplicationSettings
 from agio.tools import launching, env_names
-from agio.tools.process_utils import start_process
+from agio.tools.process_utils import start_process, split_command_line
 
 
 class AApplicationLauncher:
@@ -208,7 +207,7 @@ class AApplicationLauncher:
     def get_default_launch_args(self):
         default_args = self._settings.extra_args
         if isinstance(default_args, str):
-            default_args = shlex.split(default_args)
+            default_args = split_command_line(default_args)
         return self._app_plugin.get_launch_args(default_args)
 
     def verbose_launching(self):

@@ -5,6 +5,7 @@ import shutil
 import sys
 import signal
 import subprocess
+import threading
 import argparse
 from pathlib import Path
 from typing import Iterable, Callable
@@ -13,6 +14,41 @@ from agio.tools import custom_pipe
 logger = logging.getLogger(__name__)
 
 IS_WIN32 = sys.platform == "win32"
+
+
+def split_command_line(command: str) -> list[str]:
+    """
+    Parse a raw command line string into an argv list using the platform-native rules.
+
+    Use it ONLY at the boundary where a raw string enters the system
+    (a config value, an env var, user input): internally command and paths
+    must always be passed as lists, never joined into a string and split back.
+    """
+    if IS_WIN32:
+        # shlex is unusable for Windows command lines:
+        # - posix mode treats backslashes as escapes ("C:\Program Files" -> "C:Program Files")
+        # - non-posix mode keeps the quotes inside the tokens
+        # CommandLineToArgvW is the same parser the OS itself uses,
+        # so it handles quotes and spaces exactly like CreateProcess does
+        return _split_command_line_win32(command)
+    return shlex.split(command)
+
+
+def _split_command_line_win32(command: str) -> list[str]:
+    import ctypes
+
+    argc = ctypes.c_int()
+    shell32 = ctypes.windll.shell32
+    shell32.CommandLineToArgvW.restype = ctypes.POINTER(ctypes.c_wchar_p)
+    shell32.CommandLineToArgvW.argtypes = (ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_int))
+    argv = shell32.CommandLineToArgvW(str(command), ctypes.byref(argc))
+    if not argv:
+        raise ValueError(f"Cannot parse command line: {command!r}")
+    try:
+        return [argv[i] for i in range(argc.value)]
+    finally:
+        ctypes.windll.kernel32.LocalFree(argv)
+
 
 def terminate_child(proc):
     """
@@ -118,7 +154,7 @@ def start_process(
         command = list(map(str, command))
     if replace:
         if isinstance(command, str):
-            command = shlex.split(command)
+            command = split_command_line(command)
         executable = command[0]
         if workdir:
             try:
@@ -140,10 +176,19 @@ def start_process(
                 print(f"Error: {target_executable} not found.")
                 sys.exit(1)
         else:
-            if os.path.isabs(executable):
-                os.execve(executable, command, new_env)
-            else:
-                os.execvpe(executable, command, new_env)
+            # os.execve/execvpe replaces the current process: the same pid keeps
+            # running the new executable with the inherited console and fds
+            try:
+                if os.path.isabs(executable):
+                    os.execve(executable, command, new_env)
+                else:
+                    os.execvpe(executable, command, new_env)
+            except FileNotFoundError:
+                print(f"Error: {executable} not found.", file=sys.stderr)
+                sys.exit(1)
+            except OSError as e:
+                print(f"Error: failed to start {executable}: {e}", file=sys.stderr)
+                sys.exit(1)
 
     creationflags = 0
     stdin = None
@@ -154,11 +199,17 @@ def start_process(
     stdout = None
     stderr = None
 
-    if get_output or use_custom_pipe:
+    if get_output:
         if detached or non_blocking:
             raise ValueError("get_output can only be used when detached=False and non_blocking=False")
         stdout = subprocess.PIPE
         stderr = subprocess.PIPE
+    elif use_custom_pipe:
+        # do not capture the child stdio: keep it attached to the parent console,
+        # so the child logs go to the same terminal and to the common log file.
+        # Only the command result is passed back through the custom pipe
+        if detached or non_blocking:
+            raise ValueError("custom pipe can only be used when detached=False and non_blocking=False")
     elif detached and output_file:
         stdout = open(output_file, "a")
         stderr = subprocess.STDOUT
@@ -186,7 +237,7 @@ def start_process(
         if new_console:
             if keep_console:
                 if isinstance(command, str):
-                    command = shlex.split(command)
+                    command = split_command_line(command)
                 if command and command[0].lower() not in ('cmd', 'cmd.exe'):
                     # the launched chain waits for the whole process tree of
                     # the app, so the console closes with the app; on error
@@ -195,7 +246,11 @@ def start_process(
                     command = f'cmd /c ({command_line}) || pause'
             creationflags |= subprocess.CREATE_NEW_CONSOLE
         else:
-            if isinstance(command, (list, tuple)) and command:
+            # pythonw has no console at all: sys.stdout/stderr are None there,
+            # so the child loses its output completely. Replace the interpreter
+            # only for hidden background runs; everything started in/for
+            # a console must keep the regular python.exe
+            if detached and isinstance(command, (list, tuple)) and command:
                 executable = Path(command[0])
                 if executable.stem == 'python':
                     if executable.with_name('pythonw.exe').exists():
@@ -212,7 +267,7 @@ def start_process(
             stdin = open(os.devnull, "r")
         if new_console:
             if isinstance(command, str):
-                command_list = shlex.split(command)
+                command_list = split_command_line(command)
             else:
                 command_list = list(command)
             terminal = os.environ.get("TERMINAL", "x-terminal-emulator")
@@ -244,7 +299,8 @@ def start_process(
         if popen_kw:
             kwargs.update(popen_kw)
 
-    logger.debug('CMD: %s', ' '.join(command) if isinstance(command, list) else command)
+    logger.debug('CMD: %s',
+                 subprocess.list2cmdline(command) if isinstance(command, (list, tuple)) else command)
     if os.name == 'nt':
         kwargs.update(dict(
             encoding="utf-8",
@@ -284,18 +340,36 @@ def start_process(
                     output = output.decode()
                 return output
             elif use_custom_pipe:
-                output, error = process.communicate(timeout=process_timeout)
-                if error:
-                    if isinstance(error, bytes):
-                        error = error.decode()
-                    msg = error.strip().split('\n')[-1]
-                    print(error, file=sys.stderr, flush=True)
-                    raise RuntimeError(msg)
+                # the child stdio is not captured here:
+                # its output goes to the parent console and the common log file
                 if isinstance(_read_pipe, int):
                     num = _read_pipe
                 else:
                     num = _read_pipe.value
-                return custom_pipe.read_pipe(num)
+                # drain the pipe in a background thread BEFORE waiting for the child:
+                # a big result fills the pipe buffer and blocks the child on write,
+                # so waiting for its exit first would deadlock
+                drained = {}
+
+                def _drain_pipe():
+                    drained['data'] = custom_pipe.read_pipe(num)
+
+                reader_thread = threading.Thread(target=_drain_pipe, daemon=True)
+                reader_thread.start()
+                process.wait(timeout=process_timeout)
+                logger.debug(f'Exit Code: {process.returncode}')
+                # the pipe gets EOF when the child (and everything holding
+                # its write handle) is gone, so the reader must finish now
+                reader_thread.join(timeout=process_timeout)
+                data = drained.get('data')
+                if process.returncode:
+                    error = RuntimeError(f'Child process finished with exit code: {process.returncode}')
+                    # let the caller show the data the child managed to send
+                    # (e.g. the error json written by the command framework)
+                    error.pipe_data = data
+                    raise error
+                logger.debug(f'Custom pipe read: {len(data) if data is not None else None} bytes')
+                return data
             else:
                 sys.stdout.flush()
                 sys.stderr.flush()

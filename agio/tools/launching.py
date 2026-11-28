@@ -56,21 +56,31 @@ class LaunchContext:
     def executable(self):
         return Path(self._executable).as_posix()
 
-    def set_executable(self, value):
+    def set_executable(self, value: str|Path):
         if not value:
             raise ValueError("The executable cannot be empty")
-        _value, *args = shlex.split(value, posix=os.name!='nt')
         _value = Path(value).expanduser()
         if not _value.is_absolute():
-            abs_path = shutil.which(_value.as_posix())
-            if not abs_path:
+            resolved = shutil.which(_value.as_posix())
+            if not resolved:
                 raise FileNotFoundError(f"The executable at {value} could not be found")
-            _value = Path(abs_path)
+            _value = Path(resolved)
         if not _value.exists():
             raise FileNotFoundError(value)
-        if args:
-            self._args.extend(args)
         self._executable = _value
+
+    @classmethod
+    def from_command_line(cls, command: str, **kwargs) -> LaunchContext:
+        """
+        Create a context from a raw command line string like
+        `exe -a -b "path with spaces"`.
+        The string is split ONCE using the platform-native rules:
+        the first token becomes the executable, the rest become args.
+        Paths with spaces must be quoted in such strings.
+        Prefer the regular constructor (path + args list) when possible.
+        """
+        executable, *args = process_utils.split_command_line(command)
+        return cls(executable, args=args, **kwargs)
 
     @property
     def args(self) -> list[str]:
@@ -282,7 +292,9 @@ def start_in_workspace(
         **kwargs
     ):
     ctx = create_workspace_launch_context(ws_manager, args, envs, workdir, **kwargs)
-    logger.debug('Launching command: %s', ' '.join(ctx.command))
+    # list2cmdline instead of a plain join: argument boundaries stay visible,
+    # so a wrongly split path can't hide inside the joined string
+    logger.debug('Launching command: %s', subprocess.list2cmdline(ctx.command))
     logger.debug('Workspace: %s, %s', ws_manager, kwargs)
     return process_utils.start_process(
         ctx.command,

@@ -49,7 +49,7 @@ class AppLauncherService(ServicePlugin):
             raise ValueError(f'Workspace ID not provided')
         if task_id:
             envs[env_names.TASK_ID] = task_id
-        logger.debug(f'Launching app {app} in workspace {workspace_id}')
+        logger.info(f'Launching app {app} in workspace {workspace_id}')
         logger.debug(f'Cmd Args: {" ".join(cmd_args)}')
         keep_console = bool(kwargs.get('keep_console'))
         if keep_console:
