@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+import json
 import re
 from typing import Callable, TYPE_CHECKING
 
@@ -259,7 +261,6 @@ def find_best_available_version(
         raise e
 
 
-
 def _split_name_constrain(name: str, strip_constraints: bool = False) -> tuple[str, str]:
     match = re.match(r"([a-zA-Z0-9_-]+)([<>=!~].*)", name)
     if match:
@@ -270,3 +271,28 @@ def _split_name_constrain(name: str, strip_constraints: bool = False) -> tuple[s
         return package_name, version_constraint
     else:
         return name, ""
+
+
+def get_available_python_versions(uv_executable: str|None, versions_only: bool = True, installed_only: bool = False) -> list[str]:
+    from agio.tools.process_utils import start_process
+
+    cmd = [uv_executable, 'python', 'list', '--output-format', 'json']
+    result = start_process(cmd, get_output=True)
+    if  not result:
+        return []
+    versions = json.loads(result)
+    if installed_only:
+        versions = [v for v in versions if v['path']]
+    if versions_only:
+        versions = [v['version'] for v in versions]
+    return versions
+
+
+
+def get_python_version(executable: str):
+    from agio.tools.process_utils import start_process
+
+    cmd = [executable, '--version']
+    result = start_process(cmd, get_output=True, text=True)
+    version = result.split(' ')[-1]
+    return '.'.join(version.split('.')[:2])

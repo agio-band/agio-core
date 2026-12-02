@@ -13,7 +13,7 @@ from pathlib import Path
 import requests
 from packaging.version import InvalidVersion, Version
 
-from agio.tools.packaging_tools import find_best_available_version
+from agio.tools.packaging_tools import find_best_available_version, get_available_python_versions
 from agio.tools.process_utils import start_process
 from .pkg_manager_base import PackageManagerBase
 
@@ -171,16 +171,12 @@ class UVPackageManager(PackageManagerBase):
                 else:
                     path.unlink()
 
-    def get_installed_python_versions(self):
-        all_version = self.get_available_python_versions()
-        return [v['version'] for v in all_version if v['path']]
+    def get_installed_python_versions(self) -> list[str]:
+        return self.get_available_python_versions(installed_only=True)
 
     @lru_cache
-    def get_available_python_versions(self):
-        cmd = [self.get_executable(), 'python', 'list', '--output-format', 'json']
-        result = start_process(cmd, get_output=True)
-        if result:
-            return json.loads(result)
+    def get_available_python_versions(self, **kwargs) -> list[str]:
+        return get_available_python_versions(self.get_executable(), versions_only=True, **kwargs)
 
 def _install_uv(install_dir: str, version: str = "latest") -> str:
     system = platform.system().lower()

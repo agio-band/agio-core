@@ -527,6 +527,20 @@ class AWorkspaceManager:
             env=self.get_launch_envs()
         )
         ctx.prepend_env_path('PYTHONPATH', self.get_site_packages_path())
+        # TODO check it
+        if self.app and self.root_suffix:
+            # the launch command is re-executed inside the app venv, which
+            # contains only the workspace packages and none of the app
+            # package plugins (agio_<app_name>): expose the base workspace
+            # site-packages as well, so the app plugins stay discoverable
+            # in the app interpreter
+            base_manager = pkg_manager.get_package_manager(
+                self.root.joinpath(self.revision.id)
+            )
+            base_site_packages = base_manager.site_packages
+            if base_site_packages:
+                ctx.prepend_env_path('PYTHONPATH', str(base_site_packages))
+
         return ctx
 
     def install_or_update_if_needed(self):

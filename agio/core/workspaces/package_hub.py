@@ -59,6 +59,8 @@ class APackageHub(metaclass=Singleton):
                         continue
                     full_path = os.path.join(sys_path, entry)
                     if os.path.isdir(full_path) and entry not in seen:
+                        if not package.APackageManager.is_package_root(full_path):
+                            continue
                         seen.add(entry)
                         yield full_path
 
