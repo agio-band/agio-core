@@ -83,7 +83,7 @@ class UVPackageManager(PackageManagerBase):
         return str(max(candidates)) if candidates else None
 
     def _get_available_py_version(self, py_version: str = None) -> str | None:
-        available_versions = [x['version'] for x in self.get_available_python_versions()]
+        available_versions = self.get_available_python_versions()
         if py_version:
             if py_version[0].isdigit():
                 py_version = f'~={py_version}'
