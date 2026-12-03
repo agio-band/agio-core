@@ -1,6 +1,8 @@
 import os
-
+import logging
 import click
+logger = logging.getLogger(__name__)
+logger.debug('>>> init new agio process')
 from agio.core.cli.custom_classes import CustomGroup
 from agio.core.plugins import plugin_hub
 from agio.core.workspaces.workspace import AWorkspaceManager, DefaultWorkspaceError
