@@ -294,8 +294,8 @@ def start_in_workspace(
     ctx = create_workspace_launch_context(ws_manager, args, envs, workdir, **kwargs)
     # list2cmdline instead of a plain join: argument boundaries stay visible,
     # so a wrongly split path can't hide inside the joined string
-    logger.debug('Launching command: %s', subprocess.list2cmdline(ctx.command))
-    logger.debug('Workspace: %s, %s', ws_manager, kwargs)
+    logger.debug('Launching command: %s / %s', subprocess.list2cmdline(ctx.command), kwargs)
+    logger.debug('Workspace: %s/%s', ws_manager.workspace_id, ws_manager.revision_id)
     return process_utils.start_process(
         ctx.command,
         env=ctx.envs,
