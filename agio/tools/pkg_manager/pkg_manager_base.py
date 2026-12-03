@@ -11,6 +11,7 @@ import yaml
 from agio.core.entities import APackage, APackageRelease
 from agio.core.workspaces import APackageManager
 from agio.tools.process_utils import start_process
+from agio.tools import packaging_tools as pt
 from agio.tools import venv_helpers
 
 try:
@@ -30,6 +31,8 @@ class PackageManagerBase:
         self._custom_python_executable = None
         self._custom_py_version = custom_py_version
         if custom_python_executable:
+            if pt.is_version_string(custom_python_executable):
+                custom_python_executable = pt.version_to_interpreter_path(self.get_executable(), custom_python_executable)
             if not Path(custom_python_executable).exists():
                 raise FileNotFoundError(f"File {custom_python_executable} does not exist")
             self._custom_python_executable = custom_python_executable
