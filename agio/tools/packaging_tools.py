@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
+
 from typing import Callable, TYPE_CHECKING
 
 from packaging.requirements import Requirement
@@ -28,7 +30,7 @@ def version_matches(version: str|None, requirement: str|None) -> bool:
     if not version:
         return False
     try:
-        return Version(version) in SpecifierSet(requirement)
+        return Version(version) in SpecifierSet(_expand_short_constraints(requirement))
     except (InvalidVersion, InvalidSpecifier) as e:
         raise ValueError(f'Wrong version "{version}" or requirement "{requirement}": {e}') from e
 
@@ -192,7 +194,6 @@ def _select_latest_releases(releases: list[r.APackageRelease]) -> list[r.APackag
     return list(filtered.values())
 
 
-
 def _requirement_allows_prereleases(specifier_set: SpecifierSet) -> bool:
     """Prereleases are selected only when the requirement mentions one explicitly,
     like ">=3.11rc1" or "==3.12.0b1"."""
@@ -205,21 +206,25 @@ def _requirement_allows_prereleases(specifier_set: SpecifierSet) -> bool:
     return False
 
 
-def _version_matches_requirements(version: Version, specifier_set: SpecifierSet) -> bool:
-    """Version must satisfy ALL specifiers in the set (empty set matches anything)."""
-    for specifier in specifier_set:
-        if version in specifier:
-            continue
-        # plain pin "==3.11" also accepts any 3.11.* release,
-        # which strict PEP 440 equality doesn't cover
-        if specifier.operator == "==" and "*" not in specifier.version:
-            try:
-                if version in Specifier(f"=={specifier.version}.*"):
-                    continue
-            except InvalidSpecifier:
-                pass
-        return False
-    return True
+def _expand_short_constraints(requirements_str: str) -> str:
+    """
+    Expands short python-style constraints to their explicit PEP 440 equivalents
+    so plain `packaging` matching gives the expected python-interpreter result:
+      "~=3.13"  (>=3.13, ==3.*)  =>  "~=3.13.0"  (>=3.13, ==3.13.*)
+      "==3.11"  (== 3.11.0)      =>  "==3.11.*"  (any 3.11.x)
+    Versions with pre/post/dev/local parts are kept as is.
+    """
+    expanded = []
+    for spec in SpecifierSet(requirements_str):
+        if '*' not in spec.version:
+            version = Version(spec.version)
+            if not (version.is_prerelease or version.post is not None or version.local is not None):
+                if spec.operator == '~=' and len(version.release) == 2:
+                    spec = Specifier(f'~={spec.version}.0')
+                elif spec.operator == '==' and len(version.release) == 2:
+                    spec = Specifier(f'=={spec.version}.*')
+        expanded.append(str(spec))
+    return ','.join(expanded)
 
 
 def find_best_available_version(
@@ -232,7 +237,7 @@ def find_best_available_version(
     mentions one explicitly. Returns None if current_version_str already fits.
     """
     try:
-        specifier_set = SpecifierSet(requirements_str)
+        specifier_set = SpecifierSet(_expand_short_constraints(requirements_str))
         if current_version_str:
             current_version = Version(current_version_str)
             if current_version in specifier_set:
@@ -247,7 +252,7 @@ def find_best_available_version(
             version = Version(version_str)
             if version.is_prerelease and not allow_prereleases:
                 continue
-            if _version_matches_requirements(version, specifier_set):
+            if version in specifier_set:
                 matching_versions.append(version)
 
         if not matching_versions:
@@ -273,7 +278,12 @@ def _split_name_constrain(name: str, strip_constraints: bool = False) -> tuple[s
         return name, ""
 
 
-def get_available_python_versions(uv_executable: str|None, versions_only: bool = True, installed_only: bool = False) -> list[str]:
+def get_available_python_versions(
+        uv_executable: str|None,
+        versions_only: bool = True,
+        installed_only: bool = False,
+        default_only=True
+    ) -> list[str]:
     from agio.tools.process_utils import start_process
 
     cmd = [uv_executable, 'python', 'list', '--output-format', 'json']
@@ -283,10 +293,11 @@ def get_available_python_versions(uv_executable: str|None, versions_only: bool =
     versions = json.loads(result)
     if installed_only:
         versions = [v for v in versions if v['path']]
+    if default_only:
+        versions = [v for v in versions if v['variant'] == 'default' and v['implementation'] == 'cpython']
     if versions_only:
         versions = [v['version'] for v in versions]
     return versions
-
 
 
 def get_python_version(executable: str):
@@ -296,3 +307,28 @@ def get_python_version(executable: str):
     result = start_process(cmd, get_output=True, text=True)
     version = result.split(' ')[-1]
     return '.'.join(version.split('.')[:2])
+
+
+def get_closest_version(uv_executable, base_version: str):
+    all_versions = get_available_python_versions(uv_executable, versions_only=True)
+    return find_best_available_version(None, f'~={base_version}', all_versions)
+
+
+def is_version_string(version_string: str) -> bool:
+    return bool(re.match(r'3\.\d+(\.\d+)?', version_string))
+
+
+def version_to_interpreter_path(uv_executable, version_string: str) -> str:
+    all_versions = get_available_python_versions(
+        uv_executable,
+        versions_only=False, installed_only=False, default_only=True)
+    version_map = {v['version']: v['path'] for v in all_versions}
+    if version_string not in version_map:
+        raise LookupError(f"Version string {version_string} not recognized in uv python list")
+    path = version_map.get(version_string)
+    if path is None:
+        cmd = [uv_executable, 'python', 'install', version_string]
+        subprocess.call(cmd)
+        return version_to_interpreter_path(uv_executable, version_string)
+    else:
+        return path
